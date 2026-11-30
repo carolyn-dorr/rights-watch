@@ -6,6 +6,15 @@ import { join } from "path";
 import { storage } from "./storage";
 import { CATEGORIES, REPRESENTATIVES, USER_SIGNATURE } from "@shared/schema";
 import { fetchLatestNews, getLastFetchResult, getTotalFetched, startPeriodicFetch } from "./news-fetcher";
+import {
+  isSupabaseEnabled,
+  supabaseSignUp,
+  supabaseSignIn,
+  supabaseGetUser,
+  supabaseLoadUserData,
+  supabaseSaveUserData,
+} from "./supabase-store";
+import { lookupStateRepsViaOpenStates } from "./openstates-lookup";
 
 // --- User data persistence (settings + sent history) ---
 const DATA_DIR = join(__dirname, "..", "data");
@@ -869,55 +878,134 @@ export function registerRoutes(server: Server, app: Express) {
     res.json(REPRESENTATIVES);
   });
 
-  // --- User data persistence (settings + reps + sent history) ---
+  // --- Auth & multi-user cloud persistence (Supabase when configured, local JSON fallback) ---
+
+  async function resolveAuthUser(req: any): Promise<{ id: string; email: string } | null> {
+    if (!isSupabaseEnabled()) return null;
+    const authHeader = req.headers?.authorization || "";
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (!token) return null;
+    return supabaseGetUser(token);
+  }
+
+  async function readUserDataForRequest(req: any, fallbackUid: string): Promise<PersistedUserData> {
+    const user = await resolveAuthUser(req);
+    if (user) {
+      return supabaseLoadUserData(user.id);
+    }
+    return loadUserData(fallbackUid);
+  }
+
+  async function writeUserDataForRequest(
+    req: any,
+    fallbackUid: string,
+    data: PersistedUserData
+  ): Promise<void> {
+    const user = await resolveAuthUser(req);
+    if (user) {
+      await supabaseSaveUserData(user.id, {
+        settings: data.settings || {},
+        representatives: data.representatives || [],
+        sentEmails: data.sentEmails || [],
+      });
+      return;
+    }
+    saveUserData(fallbackUid, data);
+  }
+
+  // GET /api/auth/config — tells the frontend whether cloud login is enabled
+  app.get("/api/auth/config", (_req, res) => {
+    res.json({ authEnabled: isSupabaseEnabled() });
+  });
+
+  // POST /api/auth/signup — create a free account
+  app.post("/api/auth/signup", async (req, res) => {
+    if (!isSupabaseEnabled()) {
+      return res.status(400).json({ message: "Cloud auth is not configured on this server." });
+    }
+    const { email, password } = req.body || {};
+    if (!email || !password || typeof password !== "string" || password.length < 6) {
+      return res.status(400).json({ message: "Please enter a valid email and a password of at least 6 characters." });
+    }
+    try {
+      const session = await supabaseSignUp(String(email).trim().toLowerCase(), password);
+      res.json(session);
+    } catch (err: any) {
+      res.status(400).json({ message: err.message || "Sign up failed" });
+    }
+  });
+
+  // POST /api/auth/login — sign in to an existing account
+  app.post("/api/auth/login", async (req, res) => {
+    if (!isSupabaseEnabled()) {
+      return res.status(400).json({ message: "Cloud auth is not configured on this server." });
+    }
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ message: "Please enter your email and password." });
+    }
+    try {
+      const session = await supabaseSignIn(String(email).trim().toLowerCase(), password);
+      res.json(session);
+    } catch (err: any) {
+      res.status(401).json({ message: err.message || "Invalid email or password" });
+    }
+  });
+
+  // GET /api/auth/me — validate active session token
+  app.get("/api/auth/me", async (req, res) => {
+    const user = await resolveAuthUser(req);
+    if (!user) return res.status(401).json({ user: null });
+    res.json({ user });
+  });
 
   // GET /api/user-data?uid=<id> — load everything saved for this user
-  app.get("/api/user-data", (req, res) => {
+  app.get("/api/user-data", async (req, res) => {
     const uid = (req.query.uid as string) || "default";
-    const data = loadUserData(uid);
+    const data = await readUserDataForRequest(req, uid);
     res.json(data);
   });
 
   // PUT /api/user-data — save settings + reps (partial update)
-  app.put("/api/user-data", (req, res) => {
+  app.put("/api/user-data", async (req, res) => {
     const { uid, settings, representatives } = req.body;
     const userId = uid || "default";
-    const existing = loadUserData(userId);
-    saveUserData(userId, { ...existing, settings, representatives });
+    const existing = await readUserDataForRequest(req, userId);
+    await writeUserDataForRequest(req, userId, { ...existing, settings, representatives });
     res.json({ ok: true });
   });
 
   // POST /api/user-data/sent — record a sent email in permanent history
-  app.post("/api/user-data/sent", (req, res) => {
+  app.post("/api/user-data/sent", async (req, res) => {
     const { uid, email } = req.body;
     const userId = uid || "default";
-    const existing = loadUserData(userId);
+    const existing = await readUserDataForRequest(req, userId);
     const sentEmails = existing.sentEmails || [];
     // Dedup by id
     if (!sentEmails.find(e => e.id === email.id)) {
       sentEmails.push(email);
     }
-    saveUserData(userId, { ...existing, sentEmails });
+    await writeUserDataForRequest(req, userId, { ...existing, sentEmails });
     res.json({ ok: true, total: sentEmails.length });
   });
 
   // DELETE /api/user-data/sent/:id — remove from sent history (unsend)
-  app.delete("/api/user-data/sent/:id", (req, res) => {
+  app.delete("/api/user-data/sent/:id", async (req, res) => {
     const uid = (req.query.uid as string) || "default";
-    const existing = loadUserData(uid);
+    const existing = await readUserDataForRequest(req, uid);
     const sentEmails = (existing.sentEmails || []).filter(e => e.id !== req.params.id);
-    saveUserData(uid, { ...existing, sentEmails });
+    await writeUserDataForRequest(req, uid, { ...existing, sentEmails });
     res.json({ ok: true });
   });
 
   // GET /api/user-data/sent?uid=<id> — get just sent emails for this user
-  app.get("/api/user-data/sent", (req, res) => {
+  app.get("/api/user-data/sent", async (req, res) => {
     const uid = (req.query.uid as string) || "default";
-    const data = loadUserData(uid);
+    const data = await readUserDataForRequest(req, uid);
     res.json(data.sentEmails || []);
   });
 
-  // GET /api/lookup-reps?zip=94403 — look up representatives by zip code
+  // GET /api/lookup-reps?zip=10001 — look up representatives by zip code
   app.get("/api/lookup-reps", async (req, res) => {
     const { zip } = req.query;
     if (!zip || typeof zip !== "string" || !/^\d{5}$/.test(zip)) {
@@ -926,6 +1014,24 @@ export function registerRoutes(server: Server, app: Express) {
     const result = lookupRepsByZip(zip);
     if (!result) {
       return res.status(404).json({ message: "Zip code not found in our database" });
+    }
+    // Enrich with nationwide state legislators + official emails when OPENSTATES_API_KEY is configured
+    try {
+      const stateReps = await lookupStateRepsViaOpenStates(zip);
+      if (stateReps.length > 0) {
+        const existingKeys = new Set(
+          result.representatives.map((r: any) => (r.email || r.name || "").toLowerCase())
+        );
+        for (const sr of stateReps) {
+          const key = (sr.email || sr.name).toLowerCase();
+          if (!existingKeys.has(key)) {
+            result.representatives.push(sr as any);
+            existingKeys.add(key);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: built-in federal + governor lookup still returns cleanly
     }
     res.json(result);
   });
@@ -1131,9 +1237,9 @@ export function registerRoutes(server: Server, app: Express) {
     const categories = [...new Set(articles.map(a => a.category))];
     const regions = [...new Set(articles.map(a => a.region))];
 
-    // Count all-time sent emails from persistent user data (not just in-memory drafts)
+    // Count all-time sent emails from persistent user data (Supabase or local JSON)
     const uid = (req.query.uid as string) || "default";
-    const userData = loadUserData(uid);
+    const userData = await readUserDataForRequest(req, uid);
     const allTimeSent = (userData.sentEmails || []).length;
 
     res.json({

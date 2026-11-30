@@ -42,6 +42,21 @@ Then open `http://localhost:8000` in your browser.
 3. Fill in your name, address, email, and phone number for your constituent signature, then save.
 4. Keep **How to Send Emails** set to **Open in my email app** (default) to send directly from your own email client.
 
+## Deploy for Free as a Public Website (Supabase + Render)
+
+You can host Rights Watch as a free, multi-user public website where anyone can create an account, enter their ZIP code, look up their representatives, and save their profile and sent history across visits:
+
+1. **Create a free database + login on [Supabase](https://supabase.com):**
+   - Create a new free project.
+   - Open **SQL Editor** and run the contents of `supabase-schema.sql` (creates the `user_profiles` table with Row Level Security).
+   - Copy your **Project URL**, **anon public key**, and **service_role key** from **Settings → API**.
+2. **(Optional) Get a free [OpenStates / Plural](https://open.pluralpolicy.com/accounts/profile/) API key:**
+   - Enables automatic lookup of State Senators and State Representatives (with official emails) for every U.S. ZIP code, in addition to the built-in U.S. Congress & Governor database.
+3. **Deploy for free on [Render](https://render.com):**
+   - Click **New → Blueprint** (or **New → Web Service**) and connect this GitHub repo (`render.yaml` is pre-configured for the Free tier).
+   - Add environment variables: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and optionally `OPENSTATES_API_KEY`.
+   - Deploy — Render gives you a live `https://<your-app>.onrender.com` URL where anyone can sign up and save their progress.
+
 ## Privacy Note
 
 Your personal info and sent email history are stored locally on disk under `data/` (excluded via `.gitignore`) and are never committed to the repository.

@@ -17,7 +17,11 @@ import {
   Leaf,
   Settings,
   AlertCircle,
+  LogIn,
+  LogOut,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import Dashboard from "./pages/dashboard";
 import EmailDrafts from "./pages/email-drafts";
 import SentEmails from "./pages/sent-emails";
@@ -27,10 +31,36 @@ import NotFound from "./pages/not-found";
 
 function Navigation() {
   const [location] = useLocation();
-  const { settings } = useUser();
+  const { settings, authEnabled, authUser, login, signup, logout } = useUser();
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "signup">("signup");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
   const [dark, setDark] = useState(() =>
     window.matchMedia("(prefers-color-scheme: dark)").matches
   );
+
+  async function handleAuthSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError("");
+    setAuthLoading(true);
+    try {
+      if (authMode === "signup") {
+        await signup(authEmail, authPassword);
+      } else {
+        await login(authEmail, authPassword);
+      }
+      setShowAuthModal(false);
+      setAuthEmail("");
+      setAuthPassword("");
+    } catch (err: any) {
+      setAuthError(err.message || "Authentication failed");
+    } finally {
+      setAuthLoading(false);
+    }
+  }
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -98,6 +128,34 @@ function Navigation() {
 
       {/* Bottom section */}
       <div className="p-4 border-t border-border space-y-3">
+        {/* Cloud account login/status when Supabase auth is enabled */}
+        {authEnabled && (
+          authUser ? (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/50 dark:border-emerald-800/40">
+              <div className="min-w-0">
+                <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">Signed in</div>
+                <div className="text-[11px] text-muted-foreground truncate">{authUser.email}</div>
+              </div>
+              <button
+                onClick={logout}
+                title="Sign out"
+                className="p-1 rounded hover:bg-accent text-muted-foreground hover:text-foreground shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <Button
+              size="sm"
+              onClick={() => { setAuthMode("signup"); setAuthError(""); setShowAuthModal(true); }}
+              className="w-full h-8 text-xs gap-1.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              Sign In / Save Progress
+            </Button>
+          )
+        )}
+
         {/* User info */}
         {settings.isConfigured && (
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-accent/50">
@@ -136,6 +194,69 @@ function Navigation() {
           <span>made with love & rage</span>
         </div>
       </div>
+
+      {/* Sign In / Create Free Account Modal */}
+      {showAuthModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-card text-card-foreground border border-border rounded-2xl max-w-sm w-full p-6 shadow-xl">
+            <h2 className="text-lg font-bold mb-1">
+              {authMode === "signup" ? "Create a Free Account" : "Welcome Back"}
+            </h2>
+            <p className="text-xs text-muted-foreground mb-4">
+              Save your ZIP code, representatives, and sent email history across visits.
+            </p>
+            <form onSubmit={handleAuthSubmit} className="space-y-3">
+              <div>
+                <label className="text-xs font-medium block mb-1">Email</label>
+                <Input
+                  type="email"
+                  required
+                  placeholder="you@example.com"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium block mb-1">Password</label>
+                <Input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="At least 6 characters"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                />
+              </div>
+              {authError && (
+                <p className="text-xs text-red-500">{authError}</p>
+              )}
+              <Button
+                type="submit"
+                disabled={authLoading}
+                className="w-full bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white"
+              >
+                {authLoading ? "Please wait..." : authMode === "signup" ? "Create Account" : "Sign In"}
+              </Button>
+            </form>
+            <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+              <button
+                type="button"
+                onClick={() => { setAuthMode(authMode === "signup" ? "login" : "signup"); setAuthError(""); }}
+                className="text-emerald-600 dark:text-emerald-400 hover:underline"
+              >
+                {authMode === "signup" ? "Already have an account? Sign in" : "Need an account? Sign up"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAuthModal(false)}
+                className="hover:text-foreground"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }
