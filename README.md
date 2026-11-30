@@ -6,7 +6,7 @@ A human rights monitoring and civic advocacy dashboard that tracks global, natio
 
 - **Live Human Rights News Feed:** Polls 20+ reputable news and rights-focused RSS feeds every 5 minutes, filtering out entertainment, sports, and political gossip to focus on actionable human rights violations, policy threats, and legislation.
 - **Interactive Incident Map:** Visualizes reported issues across regions with category filters and source links.
-- **Auto-Generated Email Drafts:** Drafts customizable constituent letters for each story, with jurisdiction-aware routing (so federal-only issues go to federal reps, while housing, environment, and local stories include local officials).
+- **Role-Aware Email Routing:** Automatically classifies officials by role (**Federal**, **State Executive**, **State Legislature**, **Education**, **County**, and **City**) and routes each draft only to representatives with actual jurisdiction over that issue (for example, education officials only receive school/education issues, city councils only receive local housing/environment/municipal issues, and foreign policy goes to federal lawmakers only).
 - **ZIP Code Representative Lookup:** Enter your ZIP code in **Your Info** to automatically look up your federal, state, and local representatives.
 - **One-Click Sending & Web Form Helper:** Defaults to opening pre-filled letters in your own email app (`mailto:`), plus one-click **Copy & Open Form** buttons for representatives who only accept web contact forms.
 - **Persistent Sent History:** Saves your profile, representatives, and all-time sent email history locally in `data/` (gitignored) so you never accidentally resend a letter.

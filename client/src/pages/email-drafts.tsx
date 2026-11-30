@@ -28,6 +28,13 @@ import {
 } from "lucide-react";
 import type { EmailDraft, Article } from "@shared/schema";
 import { REPRESENTATIVES, USER_SIGNATURE } from "@shared/schema";
+import {
+  inferRepRole,
+  getRelevantRoles,
+  ROLE_LABELS,
+  ROLE_BADGE_CLASSES,
+  type RepRole,
+} from "@shared/rep-routing";
 
 interface RecipientItem {
   email: string;
@@ -35,6 +42,7 @@ interface RecipientItem {
   title: string;
   party?: string;
   level: string;
+  role: RepRole;
   contactUrl?: string;
 }
 
@@ -48,34 +56,7 @@ export default function EmailDrafts() {
 
   const hasCustomReps = representatives.length > 0;
 
-  // Determine which government levels are relevant for an article's category.
-  // City council/local officials can't act on federal issues, so we don't waste their inbox.
-  function getRelevantLevels(category: string | undefined, isLocal: boolean | undefined): Set<string> {
-    // Local-tagged articles — include everyone since it's a local story
-    if (isLocal) return new Set(["federal", "state", "local"]);
-
-    const c = (category || "").toLowerCase();
-    // Federal-only issues — city/state can't touch these
-    if (c.includes("immigration") || c.includes("foreign policy") || c.includes("war")) {
-      return new Set(["federal"]);
-    }
-    // Federal + state (state can pass their own laws / push back)
-    if (
-      c.includes("voting") || c.includes("gun") || c.includes("women") ||
-      c.includes("lgbtq") || c.includes("racial justice") || c.includes("disability") ||
-      c.includes("healthcare") || c.includes("education")
-    ) {
-      return new Set(["federal", "state"]);
-    }
-    // Housing, environment, land use — all levels have jurisdiction (zoning, local ordinances)
-    if (c.includes("housing") || c.includes("environment") || c.includes("land")) {
-      return new Set(["federal", "state", "local"]);
-    }
-    // Default: federal + state
-    return new Set(["federal", "state"]);
-  }
-
-  // Build the FULL list of reps once; per-draft filtering happens below
+  // Build the FULL list of reps with inferred government roles; per-draft routing filters below
   const allReps = useMemo<RecipientItem[]>(() => {
     if (hasCustomReps) {
       return representatives.map((r) => ({
@@ -84,6 +65,7 @@ export default function EmailDrafts() {
         title: r.title,
         party: r.party,
         level: r.level,
+        role: inferRepRole({ role: (r as any).role, title: r.title, level: r.level }),
         contactUrl: r.contactUrl || "",
       }));
     }
@@ -92,18 +74,20 @@ export default function EmailDrafts() {
       name: r.name,
       title: r.title,
       level: r.level,
-      contactUrl: "",
+      role: inferRepRole({ role: r.role, title: r.title, level: r.level }),
+      contactUrl: "contactUrl" in r ? r.contactUrl : "",
     }));
   }, [hasCustomReps, representatives]);
 
-  // Compute filtered recipients for a specific draft based on its article's category
+  // Compute role-filtered recipients for a specific draft based on its article's category & scope
   function getRecipientsForDraft(draft: EmailDraft) {
     const article = articles.find((a) => a.id === draft.articleId);
-    const levels = getRelevantLevels(article?.category, article?.isLocal);
-    const scoped = allReps.filter((r) => levels.has(r.level));
+    const { roles, summary } = getRelevantRoles(article);
+    const scoped = allReps.filter((r) => roles.has(r.role));
     return {
       emailRecipients: scoped.filter((r) => r.email),
       formRecipients: scoped.filter((r) => r.contactUrl),
+      routingSummary: summary,
     };
   }
 
@@ -183,8 +167,11 @@ export default function EmailDrafts() {
 
   function toggleRecipient(draftId: number, email: string) {
     setSelectedRecipients((prev) => {
-      const allEmails = emailRecipients.map((r) => r.email);
-      const current = prev[draftId] || allEmails;
+      const draft = drafts.find((d) => d.id === draftId);
+      const defaultEmails = draft
+        ? getRecipientsForDraft(draft).emailRecipients.map((r) => r.email)
+        : emailRecipients.map((r) => r.email);
+      const current = prev[draftId] || defaultEmails;
       if (current.includes(email)) {
         return { ...prev, [draftId]: current.filter((e) => e !== email) };
       }
@@ -364,8 +351,8 @@ export default function EmailDrafts() {
               const article = getArticleForDraft(draft);
               const isExpanded = expandedDraft === draft.id;
               const isEditing = editingDraft === draft.id;
-              // Per-draft recipient filter — only reps who can actually act on this issue
-              const { emailRecipients, formRecipients } = getRecipientsForDraft(draft);
+              // Per-draft role-based recipient filter — only reps whose office has jurisdiction
+              const { emailRecipients, formRecipients, routingSummary } = getRecipientsForDraft(draft);
               const selectedEmails = getSelectedEmails(draft.id);
 
               return (
@@ -422,10 +409,15 @@ export default function EmailDrafts() {
                         {/* Direct Email Recipients */}
                         {emailRecipients.length > 0 && (
                           <div className="mt-4 mb-4">
-                            <div className="flex items-center gap-1.5 mb-2">
-                              <Mail className="w-3.5 h-3.5 text-emerald-500" />
-                              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
-                                Direct Email ({selectedEmails.length} selected)
+                            <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+                              <div className="flex items-center gap-1.5">
+                                <Mail className="w-3.5 h-3.5 text-emerald-500" />
+                                <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400 uppercase tracking-wider">
+                                  Direct Email ({selectedEmails.length} selected)
+                                </span>
+                              </div>
+                              <span className="text-[10px] text-muted-foreground">
+                                Routed to: {routingSummary}
                               </span>
                             </div>
                             <div className="grid grid-cols-2 gap-2">
@@ -439,7 +431,7 @@ export default function EmailDrafts() {
                                     onCheckedChange={() => toggleRecipient(draft.id, rep.email)}
                                   />
                                   <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-1.5">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
                                       <span className="font-medium truncate">{rep.name}</span>
                                       {rep.party && (
                                         <span className={`text-[9px] font-bold shrink-0 ${
@@ -448,6 +440,9 @@ export default function EmailDrafts() {
                                           ({rep.party === "Democrat" ? "D" : rep.party === "Republican" ? "R" : "I"})
                                         </span>
                                       )}
+                                      <span className={`text-[9px] font-medium px-1.5 py-0 rounded border shrink-0 ${ROLE_BADGE_CLASSES[rep.role]}`}>
+                                        {ROLE_LABELS[rep.role]}
+                                      </span>
                                     </div>
                                     <div className="text-[10px] text-muted-foreground truncate">
                                       {rep.title}
@@ -555,7 +550,7 @@ export default function EmailDrafts() {
                                         : <Copy className="w-3 h-3 text-white" />}
                                     </div>
                                     <div className="min-w-0 flex-1">
-                                      <div className="flex items-center gap-1.5">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
                                         <span className="font-medium truncate">{rep.name}</span>
                                         {rep.party && (
                                           <span className={`text-[9px] font-bold shrink-0 ${
@@ -564,6 +559,9 @@ export default function EmailDrafts() {
                                             ({rep.party === "Democrat" ? "D" : rep.party === "Republican" ? "R" : "I"})
                                           </span>
                                         )}
+                                        <span className={`text-[9px] font-medium px-1.5 py-0 rounded border shrink-0 ${ROLE_BADGE_CLASSES[rep.role]}`}>
+                                          {ROLE_LABELS[rep.role]}
+                                        </span>
                                       </div>
                                       <div className="text-[10px] text-muted-foreground truncate">
                                         {rep.title} · {canAutoFill ? "Auto-Submit" : "Copy & Open Form"}
