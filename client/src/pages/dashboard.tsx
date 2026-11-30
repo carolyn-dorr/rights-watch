@@ -97,7 +97,7 @@ function MapView({ articles, selectedCategory }: { articles: Article[]; selected
 
         L.control.zoom({ position: "bottomright" }).addTo(mapInstanceRef.current);
 
-        L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
           maxZoom: 19,
         }).addTo(mapInstanceRef.current);
       }
