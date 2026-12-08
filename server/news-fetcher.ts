@@ -8,6 +8,7 @@
 import { storage } from "./storage";
 import { CATEGORIES, USER_SIGNATURE } from "@shared/schema";
 import type { Article } from "@shared/schema";
+import { cleanArticleSummary, composeConstituentEmail } from "./email-composer";
 
 // --- RSS Feed Sources (focused on politics/rights/policy) ---
 const RSS_FEEDS = [
@@ -387,7 +388,7 @@ function parseRSSItems(xml: string, sourceName: string): Array<{
     if (title && link) {
       items.push({
         title,
-        summary: desc.slice(0, 800) || title,
+        summary: cleanArticleSummary(desc, title, sourceName, 600) || title,
         sourceUrl: link,
         source: sourceName,
         publishedAt: dateStr ? new Date(dateStr).toISOString() : new Date().toISOString(),
@@ -516,70 +517,8 @@ function isLocalArticle(title: string, summary: string): boolean {
 }
 
 // --- Generate email draft for an article ---
-function generateDraftForArticle(article: Article): {
-  articleId: number; subject: string; body: string; tone: string;
-  status: string; sentTo: null; sentAt: null; createdAt: string;
-} {
-  // Only generate support emails for actual bills, laws, and legislation
-  // NOT for general positive statements, rhetoric, or speeches
-  const textLower = `${article.title} ${article.summary}`.toLowerCase();
-  const isActualLegislation = /\b(?:bill|act|law|legislation|resolution|ordinance|amendment|statute|h\.?r\.?\s*\d|s\.?\s*\d|sb\s*\d|ab\s*\d|hb\s*\d)\b/i.test(textLower);
-  const isProtectiveAction = /\b(?:pass(?:es|ed)?|sign(?:s|ed)?\s+into\s+law|introduc(?:es|ed)|enact(?:s|ed)?|approv(?:es|ed)?|codif(?:y|ies|ied))\b/i.test(textLower);
-  const isProtective = isActualLegislation && isProtectiveAction && 
-    /\b(?:protect|shield|safeguard|expand|strengthen|guarantee|preserve|defend|fund(?:s|ed|ing)?)\b/i.test(textLower);
-
-  let subject: string;
-  let body: string;
-
-  if (isProtective) {
-    subject = `Support for: ${article.title}`;
-    body = `Dear Representative,
-
-I am writing as your constituent to express my strong support for the legislation described below. Protective laws like this are exactly what we need to safeguard the rights of all Americans.
-
-Issue: ${article.title}
-
-${article.summary}
-
-I urge you to co-sponsor and vote in favor of this legislation, and to do everything in your power to ensure it passes. We need more elected officials willing to stand up for the rights of the most vulnerable.
-
-Please use your platform and influence to advance similar protections wherever possible.
-
-${USER_SIGNATURE}`;
-  } else {
-    subject = `Urgent: Action Needed on ${article.title}`;
-    body = `Dear Representative,
-
-I am writing as a deeply concerned constituent regarding a matter that threatens the fundamental human rights of the people you were elected to serve.
-
-Issue: ${article.title}
-
-${article.summary}
-
-${article.affectedGroup ? `The ${article.affectedGroup} affected by this action deserve better from their government.` : "The people affected by this action deserve better from their government."} I strongly urge you to:
-
-1. Publicly condemn this action
-2. Use every legislative and legal tool at your disposal to oppose it
-3. Support any legislation that would reverse or mitigate the damage
-4. Hold hearings and demand accountability from those responsible
-
-I expect you to represent the values of your constituents — values of equality, dignity, and justice for all people regardless of their background. History is watching, and so are we.
-
-Please respond with your position on this matter and the specific actions you plan to take.
-
-${USER_SIGNATURE}`;
-  }
-
-  return {
-    articleId: article.id,
-    subject,
-    body,
-    tone: isProtective ? "supportive" : "urgent",
-    status: "draft",
-    sentTo: null,
-    sentAt: null,
-    createdAt: new Date().toISOString(),
-  };
+function generateDraftForArticle(article: Article) {
+  return composeConstituentEmail(article);
 }
 
 // --- Deduplicate ---

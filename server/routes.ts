@@ -15,6 +15,7 @@ import {
   supabaseSaveUserData,
 } from "./supabase-store";
 import { lookupStateRepsViaOpenStates } from "./openstates-lookup";
+import { composeConstituentEmail, formatEmailAsHtml } from "./email-composer";
 
 // --- User data persistence (settings + sent history) ---
 const DATA_DIR = join(__dirname, "..", "data");
@@ -359,6 +360,7 @@ function sendOneEmail(to: string, subject: string, body: string) {
     bcc: [],
     subject,
     body,
+    html_body: formatEmailAsHtml(body),
     in_reply_to: null,
     ...(GMAIL_CONNECTION_ID ? { connection_id: GMAIL_CONNECTION_ID } : {}),
   });
@@ -761,62 +763,7 @@ async function seedArticles() {
 }
 
 function generateEmailDraft(article: Article) {
-  const isProtective = article.perpetrator?.includes("N/A") || article.perpetrator?.includes("Protective");
-
-  let subject: string;
-  let body: string;
-
-  if (isProtective) {
-    subject = `Support for: ${article.title}`;
-    body = `Dear Representative,
-
-I am writing as your constituent to express my strong support for the protective measure described below. In these challenging times for human rights, I am grateful when our leaders take action to protect the most vulnerable among us.
-
-Issue: ${article.title}
-
-${article.summary}
-
-I urge you to support this initiative and do everything in your power to ensure it succeeds. Protective legislation like this is exactly what we need to counter the ongoing erosion of civil rights at the federal level.
-
-Please use your platform and influence to advance similar protections wherever possible. Your constituents are counting on you to stand on the right side of history.
-
-${USER_SIGNATURE}`;
-  } else {
-    subject = `Urgent: I Oppose ${article.title}`;
-    body = `Dear Representative,
-
-I am writing as a deeply concerned constituent regarding a matter that threatens the fundamental human rights of the people you were elected to serve.
-
-Issue: ${article.title}
-
-${article.summary}
-
-This is unacceptable. ${article.affectedGroup ? `The ${article.affectedGroup} affected by this action deserve better from their government.` : "The people affected by this action deserve better from their government."} I strongly urge you to:
-
-1. Publicly condemn this action
-2. Use every legislative and legal tool at your disposal to oppose it
-3. Support any legislation that would reverse or mitigate the damage
-4. Hold hearings and demand accountability from those responsible
-
-${article.connections ? `This issue is part of a broader pattern: ${article.connections}. We cannot address these crises in isolation.` : ""}
-
-I expect you to represent the values of your constituents — values of equality, dignity, and justice for all people regardless of their background. History is watching, and so are we.
-
-Please respond with your position on this matter and the specific actions you plan to take.
-
-${USER_SIGNATURE}`;
-  }
-
-  return {
-    articleId: article.id,
-    subject,
-    body,
-    tone: isProtective ? "supportive" : "urgent",
-    status: "draft",
-    sentTo: null,
-    sentAt: null,
-    createdAt: new Date().toISOString(),
-  };
+  return composeConstituentEmail(article);
 }
 
 export function registerRoutes(server: Server, app: Express) {
