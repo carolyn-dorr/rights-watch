@@ -264,6 +264,9 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data?.message || "Sign up failed");
+    if (data.needsEmailConfirmation) {
+      throw new Error(data.message || "Check your email to confirm your account, then sign in.");
+    }
     setAuthToken(data.access_token);
     setAuthUser(data.user);
     try {

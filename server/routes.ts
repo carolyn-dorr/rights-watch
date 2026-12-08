@@ -827,18 +827,20 @@ export function registerRoutes(server: Server, app: Express) {
 
   // --- Auth & multi-user cloud persistence (Supabase when configured, local JSON fallback) ---
 
-  async function resolveAuthUser(req: any): Promise<{ id: string; email: string } | null> {
+  async function resolveAuthContext(req: any): Promise<{ user: { id: string; email: string }; token: string } | null> {
     if (!isSupabaseEnabled()) return null;
     const authHeader = req.headers?.authorization || "";
     const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
     if (!token) return null;
-    return supabaseGetUser(token);
+    const user = await supabaseGetUser(token);
+    if (!user) return null;
+    return { user, token };
   }
 
   async function readUserDataForRequest(req: any, fallbackUid: string): Promise<PersistedUserData> {
-    const user = await resolveAuthUser(req);
-    if (user) {
-      return supabaseLoadUserData(user.id);
+    const auth = await resolveAuthContext(req);
+    if (auth) {
+      return supabaseLoadUserData(auth.user.id, auth.token);
     }
     return loadUserData(fallbackUid);
   }
@@ -848,9 +850,9 @@ export function registerRoutes(server: Server, app: Express) {
     fallbackUid: string,
     data: PersistedUserData
   ): Promise<void> {
-    const user = await resolveAuthUser(req);
-    if (user) {
-      await supabaseSaveUserData(user.id, {
+    const auth = await resolveAuthContext(req);
+    if (auth) {
+      await supabaseSaveUserData(auth.user.id, auth.token, {
         settings: data.settings || {},
         representatives: data.representatives || [],
         sentEmails: data.sentEmails || [],
@@ -901,9 +903,9 @@ export function registerRoutes(server: Server, app: Express) {
 
   // GET /api/auth/me — validate active session token
   app.get("/api/auth/me", async (req, res) => {
-    const user = await resolveAuthUser(req);
-    if (!user) return res.status(401).json({ user: null });
-    res.json({ user });
+    const auth = await resolveAuthContext(req);
+    if (!auth) return res.status(401).json({ user: null });
+    res.json({ user: auth.user });
   });
 
   // GET /api/user-data?uid=<id> — load everything saved for this user

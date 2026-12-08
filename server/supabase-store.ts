@@ -1,17 +1,20 @@
 // Lightweight zero-dependency Supabase Auth & Postgres REST client
-// Uses native Node 20 fetch(). Automatically disabled when env vars are absent.
+// Uses native Node 20 fetch() + Row Level Security with the user's own JWT.
+// Requires only SUPABASE_URL and SUPABASE_ANON_KEY (SUPABASE_SERVICE_ROLE_KEY is optional).
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 
 export function isSupabaseEnabled(): boolean {
-  return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY && SUPABASE_SERVICE_ROLE_KEY);
+  return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 }
 
 export interface SupabaseAuthResult {
   access_token: string;
   refresh_token?: string;
+  needsEmailConfirmation?: boolean;
+  message?: string;
   user: {
     id: string;
     email: string;
@@ -22,50 +25,83 @@ export async function supabaseSignUp(
   email: string,
   password: string
 ): Promise<SupabaseAuthResult> {
-  // Create confirmed user via Admin API so free-tier projects don't stall on SMTP limits
-  const createRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+  // If service role key is provided, auto-confirm the account immediately
+  if (SUPABASE_SERVICE_ROLE_KEY) {
+    const createRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({ email, password, email_confirm: true }),
+    });
+    if (!createRes.ok) {
+      const errBody = await createRes.json().catch(() => ({}));
+      throw new Error(
+        errBody?.msg || errBody?.message || errBody?.error_description || "Could not create account"
+      );
+    }
+    return supabaseSignIn(email, password);
+  }
+
+  // Standard public signup using only SUPABASE_ANON_KEY
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/signup`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      apikey: SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+      apikey: SUPABASE_ANON_KEY,
     },
-    body: JSON.stringify({
-      email,
-      password,
-      email_confirm: true,
-    }),
+    body: JSON.stringify({ email, password }),
   });
 
-  if (!createRes.ok) {
-    const errBody = await createRes.json().catch(() => ({}));
-    const msg =
-      errBody?.msg ||
-      errBody?.message ||
-      errBody?.error_description ||
-      "Could not create account";
-    throw new Error(msg);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      data?.msg || data?.error_description || data?.message || "Could not create account"
+    );
   }
 
-  // Immediately sign in to return a valid session token
-  return supabaseSignIn(email, password);
+  // If Supabase has email confirmation disabled, access_token is returned immediately
+  if (data?.access_token && data?.user?.id) {
+    return {
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      user: {
+        id: data.user.id,
+        email: data.user.email || email,
+      },
+    };
+  }
+
+  // Email confirmation enabled on Supabase project
+  if (data?.user?.id || data?.id) {
+    return {
+      access_token: "",
+      needsEmailConfirmation: true,
+      message: "Account created! Check your email to confirm your address, then sign in.",
+      user: {
+        id: data.user?.id || data.id,
+        email: data.user?.email || data.email || email,
+      },
+    };
+  }
+
+  throw new Error("Could not create account");
 }
 
 export async function supabaseSignIn(
   email: string,
   password: string
 ): Promise<SupabaseAuthResult> {
-  const res = await fetch(
-    `${SUPABASE_URL}/auth/v1/token?grant_type=password`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: SUPABASE_ANON_KEY,
-      },
-      body: JSON.stringify({ email, password }),
-    }
-  );
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: SUPABASE_ANON_KEY,
+    },
+    body: JSON.stringify({ email, password }),
+  });
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.access_token || !data?.user?.id) {
@@ -111,14 +147,17 @@ export interface StoredUserData {
 }
 
 export async function supabaseLoadUserData(
-  userId: string
+  userId: string,
+  accessToken: string
 ): Promise<StoredUserData> {
+  const bearer = SUPABASE_SERVICE_ROLE_KEY || accessToken;
+  const apiKey = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
   const res = await fetch(
     `${SUPABASE_URL}/rest/v1/user_profiles?user_id=eq.${encodeURIComponent(userId)}&select=settings,representatives,sent_emails`,
     {
       headers: {
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        apikey: apiKey,
+        Authorization: `Bearer ${bearer}`,
       },
     }
   );
@@ -139,16 +178,19 @@ export async function supabaseLoadUserData(
 
 export async function supabaseSaveUserData(
   userId: string,
+  accessToken: string,
   data: StoredUserData
 ): Promise<void> {
+  const bearer = SUPABASE_SERVICE_ROLE_KEY || accessToken;
+  const apiKey = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY;
   const res = await fetch(
     `${SUPABASE_URL}/rest/v1/user_profiles?on_conflict=user_id`,
     {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+        apikey: apiKey,
+        Authorization: `Bearer ${bearer}`,
         Prefer: "resolution=merge-duplicates,return=minimal",
       },
       body: JSON.stringify({
