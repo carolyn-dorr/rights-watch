@@ -16,6 +16,13 @@ import {
 } from "./supabase-store";
 import { lookupStateRepsViaOpenStates } from "./openstates-lookup";
 import { composeConstituentEmail, formatEmailAsHtml } from "./email-composer";
+import {
+  isGmailOAuthConfigured,
+  createGmailAuthUrl,
+  consumeGmailOAuthState,
+  exchangeCodeForGmailTokens,
+  sendEmailViaUserGmail,
+} from "./gmail-oauth";
 
 // --- User data persistence (settings + sent history) ---
 const DATA_DIR = join(__dirname, "..", "data");
@@ -908,19 +915,114 @@ export function registerRoutes(server: Server, app: Express) {
     res.json({ user: auth.user });
   });
 
-  // GET /api/user-data?uid=<id> — load everything saved for this user
+  // GET /api/gmail/status — check if Google OAuth is enabled and connected for this user
+  app.get("/api/gmail/status", async (req, res) => {
+    const oauthConfigured = isGmailOAuthConfigured();
+    if (!oauthConfigured) {
+      return res.json({ oauthConfigured: false, connected: false, email: "" });
+    }
+    const auth = await resolveAuthContext(req);
+    if (!auth) {
+      return res.json({ oauthConfigured: true, connected: false, email: "" });
+    }
+    const data = await supabaseLoadUserData(auth.user.id, auth.token);
+    const hasToken = Boolean(data.settings?._gmailRefreshToken);
+    res.json({
+      oauthConfigured: true,
+      connected: hasToken,
+      email: hasToken ? data.settings?.gmailConnectedEmail || "" : "",
+    });
+  });
+
+  // GET /api/gmail/auth-url — generate Google OAuth consent URL for logged-in user
+  app.get("/api/gmail/auth-url", async (req, res) => {
+    if (!isGmailOAuthConfigured()) {
+      return res.status(400).json({ message: "Google OAuth is not configured on this server." });
+    }
+    const auth = await resolveAuthContext(req);
+    if (!auth) {
+      return res.status(401).json({ message: "Please sign in first to connect your Gmail account." });
+    }
+    const url = createGmailAuthUrl(auth.user.id, auth.token);
+    res.json({ url });
+  });
+
+  // GET /api/gmail/callback — handle Google OAuth redirect and store refresh token privately
+  app.get("/api/gmail/callback", async (req, res) => {
+    const code = typeof req.query.code === "string" ? req.query.code : "";
+    const state = typeof req.query.state === "string" ? req.query.state : "";
+    if (!code || !state) {
+      return res.redirect("/#/settings?gmail=error");
+    }
+    const session = consumeGmailOAuthState(state);
+    if (!session) {
+      return res.redirect("/#/settings?gmail=expired");
+    }
+    try {
+      const tokens = await exchangeCodeForGmailTokens(code);
+      if (!tokens.refreshToken) {
+        return res.redirect("/#/settings?gmail=no_refresh_token");
+      }
+      const existing = await supabaseLoadUserData(session.userId, session.userToken);
+      const mergedSettings = {
+        ...(existing.settings || {}),
+        _gmailRefreshToken: tokens.refreshToken,
+        gmailConnectedEmail: tokens.email,
+        sendMode: "gmail",
+      };
+      await supabaseSaveUserData(session.userId, session.userToken, {
+        settings: mergedSettings,
+        representatives: existing.representatives || [],
+        sentEmails: existing.sentEmails || [],
+      });
+      res.redirect("/#/settings?gmail=connected");
+    } catch (err: any) {
+      console.error("[gmail-oauth] callback error:", err.message);
+      res.redirect("/#/settings?gmail=error");
+    }
+  });
+
+  // POST /api/gmail/disconnect — remove user's Gmail OAuth token
+  app.post("/api/gmail/disconnect", async (req, res) => {
+    const auth = await resolveAuthContext(req);
+    if (!auth) return res.status(401).json({ message: "Not signed in" });
+    const existing = await supabaseLoadUserData(auth.user.id, auth.token);
+    const nextSettings = { ...(existing.settings || {}), sendMode: "mailto" };
+    delete nextSettings._gmailRefreshToken;
+    delete nextSettings.gmailConnectedEmail;
+    await supabaseSaveUserData(auth.user.id, auth.token, {
+      settings: nextSettings,
+      representatives: existing.representatives || [],
+      sentEmails: existing.sentEmails || [],
+    });
+    res.json({ ok: true });
+  });
+
+  // GET /api/user-data?uid=<id> — load everything saved for this user (never expose private tokens)
   app.get("/api/user-data", async (req, res) => {
     const uid = (req.query.uid as string) || "default";
     const data = await readUserDataForRequest(req, uid);
-    res.json(data);
+    const safeSettings = data.settings ? { ...data.settings } : data.settings;
+    if (safeSettings && "_gmailRefreshToken" in safeSettings) {
+      safeSettings.gmailConnected = Boolean(safeSettings._gmailRefreshToken);
+      delete safeSettings._gmailRefreshToken;
+    }
+    res.json({ ...data, settings: safeSettings });
   });
 
-  // PUT /api/user-data — save settings + reps (partial update)
+  // PUT /api/user-data — save settings + reps (preserving server-side OAuth tokens)
   app.put("/api/user-data", async (req, res) => {
     const { uid, settings, representatives } = req.body;
     const userId = uid || "default";
     const existing = await readUserDataForRequest(req, userId);
-    await writeUserDataForRequest(req, userId, { ...existing, settings, representatives });
+    const mergedSettings = { ...(settings || {}) };
+    // Never allow client to erase or overwrite private server-side Gmail refresh token
+    if (existing.settings?._gmailRefreshToken) {
+      mergedSettings._gmailRefreshToken = existing.settings._gmailRefreshToken;
+      mergedSettings.gmailConnectedEmail = existing.settings.gmailConnectedEmail;
+    }
+    delete mergedSettings.gmailConnected;
+    await writeUserDataForRequest(req, userId, { ...existing, settings: mergedSettings, representatives });
     res.json({ ok: true });
   });
 
@@ -999,7 +1101,7 @@ export function registerRoutes(server: Server, app: Express) {
     res.json(draft);
   });
 
-  // POST /api/drafts/:id/send — send individual emails to each recipient via Gmail API
+  // POST /api/drafts/:id/send — send individual emails to each recipient via user's connected Gmail OAuth (or local connector)
   app.post("/api/drafts/:id/send", async (req, res) => {
     const { recipients, personalizedBody } = req.body;
     const draft = await storage.getEmailDraft(parseInt(req.params.id));
@@ -1008,13 +1110,29 @@ export function registerRoutes(server: Server, app: Express) {
     const toList = Array.isArray(recipients) ? recipients : [recipients];
     const body = personalizedBody || draft.body;
 
+    // Check if logged-in user has their own Gmail OAuth refresh token saved in Supabase
+    let userGmailRefreshToken = "";
+    const auth = await resolveAuthContext(req);
+    if (auth && isGmailOAuthConfigured()) {
+      const userData = await supabaseLoadUserData(auth.user.id, auth.token);
+      userGmailRefreshToken = userData.settings?._gmailRefreshToken || "";
+    }
+
+    if (isGmailOAuthConfigured() && !userGmailRefreshToken) {
+      return res.status(401).json({
+        message: "Please connect your Gmail account in Your Info to send emails directly, or switch to 'Open in my email app'.",
+      });
+    }
+
     const succeeded: string[] = [];
     const failed: string[] = [];
 
     const errors: string[] = [];
     for (const recipient of toList) {
       try {
-        const result = sendOneEmail(recipient, draft.subject, body);
+        const result = userGmailRefreshToken
+          ? await sendEmailViaUserGmail(userGmailRefreshToken, recipient, draft.subject, body)
+          : sendOneEmail(recipient, draft.subject, body);
         // Check if the tool returned an error in the response
         if (result?.error) {
           console.error(`Gmail API error for ${recipient}:`, result.error);

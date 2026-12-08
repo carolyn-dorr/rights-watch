@@ -27,6 +27,7 @@ import EmailDrafts from "./pages/email-drafts";
 import SentEmails from "./pages/sent-emails";
 import LocalPolitics from "./pages/local-politics";
 import SettingsPage from "./pages/settings";
+import PrivacyPolicy from "./pages/privacy";
 import NotFound from "./pages/not-found";
 
 function Navigation() {
@@ -188,10 +189,15 @@ function Navigation() {
           {dark ? "Light mode" : "Dark mode"}
         </button>
 
-        {/* Attribution */}
-        <div className="flex items-center gap-1.5 px-3 text-[10px] text-muted-foreground/60">
-          <Heart className="w-3 h-3 text-rose-400" />
-          <span>made with love & rage</span>
+        {/* Attribution & Privacy */}
+        <div className="flex items-center justify-between px-3 text-[10px] text-muted-foreground/60">
+          <div className="flex items-center gap-1.5">
+            <Heart className="w-3 h-3 text-rose-400" />
+            <span>made with love & rage</span>
+          </div>
+          <Link href="/privacy" className="hover:underline">
+            Privacy
+          </Link>
         </div>
       </div>
 
@@ -272,6 +278,7 @@ function AppLayout() {
           <Route path="/sent" component={SentEmails} />
           <Route path="/local" component={LocalPolitics} />
           <Route path="/settings" component={SettingsPage} />
+          <Route path="/privacy" component={PrivacyPolicy} />
           <Route component={NotFound} />
         </Switch>
       </main>

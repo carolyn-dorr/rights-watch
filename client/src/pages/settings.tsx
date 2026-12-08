@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 
 export default function SettingsPage() {
-  const { settings, updateSettings, getSignature, representatives, setRepresentatives } = useUser();
+  const { settings, updateSettings, getSignature, representatives, setRepresentatives, authEnabled, authUser } = useUser();
   const { toast } = useToast();
 
   const [name, setName] = useState(settings.name);
@@ -33,6 +33,70 @@ export default function SettingsPage() {
   const [phone, setPhone] = useState(settings.phone);
   const [zip, setZip] = useState(settings.zip);
   const [lookupLoading, setLookupLoading] = useState(false);
+  const [gmailStatus, setGmailStatus] = useState<{ oauthConfigured: boolean; connected: boolean; email: string }>({
+    oauthConfigured: false,
+    connected: false,
+    email: "",
+  });
+  const [gmailBusy, setGmailBusy] = useState(false);
+
+  useEffect(() => {
+    async function loadGmailStatus() {
+      try {
+        const token = localStorage.getItem("rw_auth_token") || "";
+        const res = await fetch(`${API_BASE}/api/gmail/status`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setGmailStatus(data);
+        }
+      } catch {}
+    }
+    loadGmailStatus();
+  }, [authUser]);
+
+  async function handleConnectGmail() {
+    if (!authUser) {
+      toast({
+        title: "Sign in first",
+        description: "Click 'Sign In / Save Progress' in the sidebar before connecting your Gmail account.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setGmailBusy(true);
+    try {
+      const token = localStorage.getItem("rw_auth_token") || "";
+      const res = await fetch(`${API_BASE}/api/gmail/auth-url`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.url) throw new Error(data?.message || "Could not start Google login");
+      window.location.href = data.url;
+    } catch (err: any) {
+      toast({ title: "Gmail connection failed", description: err.message, variant: "destructive" });
+      setGmailBusy(false);
+    }
+  }
+
+  async function handleDisconnectGmail() {
+    setGmailBusy(true);
+    try {
+      const token = localStorage.getItem("rw_auth_token") || "";
+      await fetch(`${API_BASE}/api/gmail/disconnect`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setGmailStatus((prev) => ({ ...prev, connected: false, email: "" }));
+      updateSettings({ sendMode: "mailto" });
+      toast({ title: "Gmail disconnected", description: "Switched back to opening emails in your email app." });
+    } catch (err: any) {
+      toast({ title: "Could not disconnect", description: err.message, variant: "destructive" });
+    } finally {
+      setGmailBusy(false);
+    }
+  }
 
   useEffect(() => {
     setName(settings.name);
@@ -394,9 +458,49 @@ export default function SettingsPage() {
                     <span className="text-sm font-medium">Send directly via Gmail API</span>
                   </div>
                   <p className="text-[11px] text-muted-foreground mt-1 ml-6">
-                    Sends automatically without opening your email. Only works for the dashboard owner's connected Gmail.
+                    Sends directly from your own connected Gmail account with one click.
                   </p>
                 </button>
+
+                {gmailStatus.oauthConfigured && (
+                  <div className="mt-3 p-3 rounded-lg bg-accent/40 border border-border/60 flex items-center justify-between gap-3 flex-wrap">
+                    {gmailStatus.connected ? (
+                      <>
+                        <div className="text-xs">
+                          <span className="font-medium text-emerald-600 dark:text-emerald-400">Gmail Connected</span>
+                          {gmailStatus.email && (
+                            <span className="text-muted-foreground ml-1.5">({gmailStatus.email})</span>
+                          )}
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={gmailBusy}
+                          onClick={handleDisconnectGmail}
+                          className="h-7 text-xs"
+                        >
+                          Disconnect
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <div className="text-xs text-muted-foreground">
+                          {authEnabled && !authUser
+                            ? "Sign in via the sidebar first, then connect your Gmail for 1-click sending."
+                            : "Connect your Gmail account to send letters directly from this website."}
+                        </div>
+                        <Button
+                          size="sm"
+                          disabled={gmailBusy}
+                          onClick={handleConnectGmail}
+                          className="h-7 text-xs bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white"
+                        >
+                          {gmailBusy ? "Connecting..." : "Connect Gmail"}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>
