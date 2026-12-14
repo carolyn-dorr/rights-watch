@@ -40,6 +40,8 @@ const RSS_FEEDS = [
   { url: "https://calmatters.org/health/feed/", source: "CalMatters" },
   { url: "https://abc7news.com/feed/", source: "ABC7 Bay Area" },
   { url: "https://localnewsmatters.org/feed/", source: "Local News Matters" },
+  { url: "https://missionlocal.org/feed/", source: "Mission Local" },
+  { url: "https://sfstandard.com/feed/", source: "The San Francisco Standard" },
 ];
 
 // ============================================================
@@ -104,6 +106,8 @@ const SIGNAL_PHRASES: Array<{ phrase: RegExp; category: string; weight: number }
   { phrase: /\bice\b.*\bairport/i, category: "Immigration & ICE", weight: 5 },
   { phrase: /\bice\b.*\bdetain(?:ed|s)?\b.*(?:woman|man|mother|father|family|child)/i, category: "Immigration & ICE", weight: 5 },
   { phrase: /\bice\b.*\barrest(?:ed|s)?\b.*(?:airport|school|church|courthouse|hospital)/i, category: "Immigration & ICE", weight: 5 },
+  { phrase: /\b(?:cbp|customs\s+and\s+border\s+protection|border\s+(?:patrol|agent|officer)|federal\s+(?:agent|officer)|off[-\s]?duty\s+(?:federal\s+)?(?:officer|agent))\b.*\b(?:shoot|shot|shoots|shooting|kill|killed|killing|fatal|firearm|weapon)/i, category: "Immigration & ICE", weight: 5 },
+  { phrase: /\b(?:shoot|shot|shoots|shooting|kill|killed|killing|fatal)\w*\b.*\b(?:cbp|customs\s+and\s+border\s+protection|border\s+(?:patrol|agent|officer)|federal\s+(?:agent|officer)|off[-\s]?duty\s+(?:federal\s+)?(?:officer|agent))/i, category: "Immigration & ICE", weight: 5 },
 
   // LGBTQIA+ Rights
   { phrase: /\banti[-\s]?trans(?:gender)?\s+(?:bill|law|ban|legislation|policy|rule)/i, category: "LGBTQIA+ Rights", weight: 5 },

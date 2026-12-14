@@ -108,6 +108,15 @@ function buildStorySpecificParts(
   const billRef = extractBillRef(text);
 
   // --- IMMIGRATION & ICE (granular by specific tactic/event) ---
+  if (
+    /\b(cbp|customs and border protection|border agent|border officer|border patrol|off-duty federal|off-duty officer)\b/.test(lower) &&
+    /\b(shot|shoot|shoots|shooting|killed|killing|fatal|firearm|gunshot)\b/.test(lower)
+  ) {
+    return {
+      intro: `I am writing as your constituent regarding deeply alarming reporting from ${sourceLabel} on a fatal shooting involving an off-duty U.S. Customs and Border Protection officer using a service firearm.`,
+      demand: "I urge you to demand full public transparency and an independent criminal investigation into this killing, press federal and local authorities to release the officer's identity and the status of criminal charges, and support strict statutory limits and accountability governing when federal agents may carry or use service weapons off duty.",
+    };
+  }
   if (lower.includes("hunger strike") || (lower.includes("ice") && /\b(jail|jails|detention center|delaney hall|conditions)\b/.test(lower))) {
     return {
       intro: `I am writing as your constituent because reports of hunger strikes and inhumane conditions inside ICE detention facilities (${sourceLabel}) demand immediate oversight.`,
